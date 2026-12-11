@@ -31,7 +31,8 @@ if ($LegacyMode) {
     $payload = @{ text = $Texto }
     $json = $payload | ConvertTo-Json -Depth 4
     $file = Join-Path $env:TEMP "send_$(Get-Random).json"
-    [System.IO.File]::WriteAllText($file, $json, [System.Text.Encoding]::ASCII)
+    # UTF-8 without BOM: ASCII encoding would replace accents/'ñ' with '?'.
+    [System.IO.File]::WriteAllText($file, $json, (New-Object System.Text.UTF8Encoding($false)))
     $endpoint = if ($NoReply) { 'synthetic' } else { 'prompt' }
     curl.exe -s -X POST -u "opencode:$Password" -H 'Content-Type: application/json' --data-binary "@$file" "http://127.0.0.1:$Puerto/api/session/$Destino/$endpoint"
     Remove-Item $file -ErrorAction SilentlyContinue

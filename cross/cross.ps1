@@ -40,7 +40,7 @@ $argsList = @($Argv)
 
 $flags = [ordered]@{}
 $positionals = New-Object System.Collections.ArrayList
-$KnownFlags = @('json','human','quiet','no-cache','health-skip','port','password','config','help','directory','session','session-id','since','role','limit','get','set','list','msg','model','owner','force','state-file','outbox-file','text','dest','delivery','token','run-id','lease','sucesor','attempt','ack-timeout','max-attempts','no-wait','timeout','apply','quarantine','retry-auto','for','interval','check-file','expected-token','msg-id','agent','reason','note','for-msg-id','for-run-id','task','task-id','from','retries','flag','summary','check-log','minutes','to','log-path','by-agent','until','dry-run-sweep','prometheus','prometheus-output','envelope','secret')
+$KnownFlags = @('json','human','quiet','no-cache','health-skip','port','password','config','help','directory','session','session-id','since','role','limit','get','set','list','msg','model','owner','force','state-file','outbox-file','text','text-file','dest','delivery','token','run-id','lease','sucesor','attempt','ack-timeout','max-attempts','no-wait','timeout','apply','quarantine','retry-auto','for','interval','check-file','expected-token','msg-id','agent','reason','note','for-msg-id','for-run-id','task','task-id','from','retries','flag','summary','check-log','minutes','to','log-path','by-agent','until','dry-run-sweep','prometheus','prometheus-output','envelope','secret')
 
 for ($i = 0; $i -lt $argsList.Count; $i++) {
     $arg = $argsList[$i]
@@ -58,13 +58,13 @@ for ($i = 0; $i -lt $argsList.Count; $i++) {
         '^--config$' { $i++; $ConfigPath = $argsList[$i]; break }
         '^--help$' { $Help = $true; break }
         '^-h$' { $Help = $true; break }
-        '^--(delivery|directory|session|session-id|since|role|limit|get|set|msg|model|owner|state-file|outbox-file|text|dest|token|run-id|lease|sucesor|attempt|ack-timeout|timeout|max-attempts|for|interval|check-file|expected-token|msg-id|agent|reason|note|for-msg-id|for-run-id|task|task-id|from|retries|flag|summary|minutes|to|log-path|by-agent|until|prometheus-output|envelope|secret)$' {
+        '^--(delivery|directory|session|session-id|since|role|limit|get|set|msg|model|owner|state-file|outbox-file|text-file|text|dest|token|run-id|lease|sucesor|attempt|ack-timeout|timeout|max-attempts|for|interval|check-file|expected-token|msg-id|agent|reason|note|for-msg-id|for-run-id|task|task-id|from|retries|flag|summary|minutes|to|log-path|by-agent|until|prometheus-output|envelope|secret)$' {
             $name = $Matches[1]
             if (($i + 1) -lt $argsList.Count) { $i++; $flags[$name] = $argsList[$i] }
             else { $flags[$name] = $true }
             break
         }
-        '^--(delivery|directory|session|session-id|since|role|limit|get|set|msg|model|owner|state-file|outbox-file|text|dest|token|run-id|lease|sucesor|attempt|ack-timeout|timeout|max-attempts|for|interval|check-file|expected-token|msg-id|agent|reason|note|for-msg-id|for-run-id|task|task-id|from|retries|flag|summary|minutes|to|log-path|by-agent|until|prometheus-output|envelope|secret)=(.+)$' {
+        '^--(delivery|directory|session|session-id|since|role|limit|get|set|msg|model|owner|state-file|outbox-file|text-file|text|dest|token|run-id|lease|sucesor|attempt|ack-timeout|timeout|max-attempts|for|interval|check-file|expected-token|msg-id|agent|reason|note|for-msg-id|for-run-id|task|task-id|from|retries|flag|summary|minutes|to|log-path|by-agent|until|prometheus-output|envelope|secret)=(.+)$' {
             $name = $Matches[1]
             $flags[$name] = $Matches[2]
             break
@@ -100,7 +100,7 @@ Usage:
   cross release   --msg msg_X [--owner ses_Y] [--model M] [--force]
   cross done      --msg msg_X [--owner ses_Y] [--model M]
   cross validate  [--state-file PATH] [--outbox-file PATH]
-  cross send      --msg msg_X --dest ses_Y --text "..." [--token T] [--run-id R]
+  cross send      --msg msg_X --dest ses_Y|@TITLE (--text "..." | --text-file PATH) [--token T] [--run-id R]
                   [--ack-timeout S | --timeout S] [--max-attempts N] [--attempt N]
                   [--delivery steer|queue] [--no-wait] [--dry-run-sweep] [--outbox-file PATH]
   cross scan      [--outbox-file PATH] [--apply] [--quarantine]
@@ -275,6 +275,15 @@ switch ($Command) {
         if (-not $session) {
             $r = New-Result -Ok $false -Code 64 -Data @{ err = 'USAGE_ERROR'; detail = 'missing --session ses_X' } -Cmd 'read'
             Out-Result $r 'read' -Watch $watch
+        }
+        if ($session -and ($session -notmatch '^ses_')) {
+            $resolved = Resolve-CrossSessionRef -Ref $session -Port $PortArg -Password $PasswordArg
+            if (-not $resolved.ok) {
+                $r = New-Result -Ok $false -Code 64 -Data @{ err = $resolved.err; detail = $resolved.detail } -Cmd 'read'
+                Out-Result $r 'read' -Watch $watch
+                return
+            }
+            $session = $resolved.id
         }
         $ep = Resolve-CrossEndpoint -Port $PortArg -Password $PasswordArg -NoCache:$NoCache -HealthSkip:$HealthSkip
         if (-not $ep.ok) {
@@ -454,6 +463,43 @@ switch ($Command) {
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         $msg = [string]$flags['msg']
         $text = if ($flags['text']) { [string]$flags['text'] } else { '' }
+        # --text-file: read the message verbatim from a UTF-8 file. Preferred
+        # whenever the text contains quotes, pipes (|), ampersands, accents or
+        # newlines: it never travels through PowerShell/cmd quoting layers,
+        # which corrupt inline JSON (HTTP 400 "valid JSON body") and mangle
+        # text in .cmd wrappers ('|' is a cmd pipe operator there).
+        if ($flags.Contains('text-file')) {
+            if ($flags['text']) {
+                $r = New-Result -Ok $false -Code 64 -Data @{ err = 'USAGE_ERROR'; detail = 'pass only one of --text / --text-file' } -Cmd 'send'
+                Out-Result $r 'send' -Watch $watch
+                return
+            }
+            if ($flags['text-file'] -is [bool]) {
+                $r = New-Result -Ok $false -Code 64 -Data @{ err = 'USAGE_ERROR'; detail = 'missing value for --text-file PATH' } -Cmd 'send'
+                Out-Result $r 'send' -Watch $watch
+                return
+            }
+            $textPath = [string]$flags['text-file']
+            if (-not (Test-Path -LiteralPath $textPath)) {
+                $r = New-Result -Ok $false -Code 64 -Data @{ err = 'USAGE_ERROR'; detail = "--text-file not found: $textPath" } -Cmd 'send'
+                Out-Result $r 'send' -Watch $watch
+                return
+            }
+            $text = [System.IO.File]::ReadAllText([System.IO.Path]::GetFullPath($textPath), [System.Text.Encoding]::UTF8)
+            $text = $text -replace '(\r\n|\n|\r)$', ''
+        }
+        # --dest accepts ses_... or @TITLE (client-side resolution; the API
+        # only understands ses_... ids). Resolve BEFORE any outbox write so
+        # the outbox always stores the real session id.
+        if ($flags['dest'] -and ([string]$flags['dest'] -notmatch '^ses_')) {
+            $resolved = Resolve-CrossSessionRef -Ref ([string]$flags['dest']) -Port $PortArg -Password $PasswordArg
+            if (-not $resolved.ok) {
+                $r = New-Result -Ok $false -Code 64 -Data @{ err = $resolved.err; detail = $resolved.detail } -Cmd 'send'
+                Out-Result $r 'send' -Watch $watch
+                return
+            }
+            $flags['dest'] = $resolved.id
+        }
         $autoCreated = $false
         if (-not $msg) {
             if (-not $text) {

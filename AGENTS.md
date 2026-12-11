@@ -58,6 +58,13 @@ If AUTH_FAILED: the password lives in the `OPENCODE_SERVER_PASSWORD` env var or
 .\cross.ps1 send --msg msg_001 --dest ses_PEER_ID --token T1 --text "your task text"
 # Optional: --delivery steer|queue. Default queue: a busy peer takes the message
 # when idle (never derails a turn in progress); steer shows it mid-turn.
+# --dest also accepts '@TITLE' (quoted, resolved via GET /api/session).
+# For text with quotes, pipes (|), ampersands, accents or newlines, do NOT
+# fight shell quoting: write it to a UTF-8 file and use --text-file PATH.
+# Never hand-roll curl --data/-d inline or a .cmd wrapper: PS 5.1/cmd quoting
+# corrupts the JSON (HTTP 400 "valid JSON body"). The CLI already sends via
+# temp-file --data-binary (UTF-8, no BOM) — that is the supported transport.
+.\cross.ps1 send --msg msg_002 --dest '@TITLE' --token T2 --text-file .\task.txt
 ```
 
 - If `--dest` and `--text` are given with a new `--msg`, the outbox entry is

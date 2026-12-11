@@ -414,6 +414,37 @@ function Get-CrossSessionState {
     }
 }
 
+# Resolve a session reference to a real ses_... id.
+# Accepts ses_... (passthrough) or @TITLE / bare TITLE (case-insensitive title
+# match against GET /api/session). The HTTP API only understands ses_... ids;
+# '@TITLE' addressing is a client-side convenience implemented here.
+function Resolve-CrossSessionRef {
+    param(
+        [Parameter(Mandatory=$true)][AllowEmptyString()][string]$Ref,
+        [int]$Port = 0,
+        [string]$Password = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($Ref)) { return @{ ok = $false; err = 'SESSION_REF_EMPTY'; detail = 'empty session reference' } }
+    $name = $Ref.Trim()
+    if ($name.StartsWith('@')) { $name = $name.Substring(1) }
+    if ($name -match '^ses_') { return @{ ok = $true; id = $name; title = $null } }
+    $ep = Resolve-CrossEndpoint -Port $Port -Password $Password
+    if (-not $ep.ok) { return @{ ok = $false; err = 'SESSION_REF_LOOKUP_FAILED'; detail = "endpoint: $($ep.err) $($ep.detail)" } }
+    # ?limit=500: default page is only the newest 50 sessions.
+    $api = Invoke-CrossApi -Method 'GET' -Path '/api/session?limit=500' -Port $ep.port -Password $ep.password -TimeoutSec 15
+    if ($api.status -ne 200) { return @{ ok = $false; err = 'SESSION_REF_LOOKUP_FAILED'; detail = "GET /api/session -> HTTP $($api.status)" } }
+    $parsed = $null
+    try { $parsed = $api.body | ConvertFrom-Json } catch { return @{ ok = $false; err = 'SESSION_REF_LOOKUP_FAILED'; detail = "invalid session list JSON: $_" } }
+    $all = if ($parsed.data) { @($parsed.data) } elseif ($parsed -is [array]) { @($parsed) } else { @($parsed) }
+    $found = @($all | Where-Object { $_.title -and ([string]$_.title -ieq $name) })
+    if ($found.Count -eq 0) { return @{ ok = $false; err = 'SESSION_REF_NOT_FOUND'; detail = "no session titled '$name' (try: .\cross.ps1 sessions)" } }
+    if ($found.Count -gt 1) {
+        $list = ($found | ForEach-Object { "$($_.id) ($($_.title))" }) -join ', '
+        return @{ ok = $false; err = 'SESSION_REF_AMBIGUOUS'; detail = "multiple sessions titled '$name': $list (use the ses_... id)" }
+    }
+    return @{ ok = $true; id = [string]$found[0].id; title = [string]$found[0].title }
+}
+
 # Phase 2 (2026-10-28): wait until a session goes idle (V2). Primary: POST the
 # experimental wait endpoint (blocks server-side; HTTP 204 = idle). If the
 # endpoint is unavailable, times out (curl status 0) or answers non-204, fall
@@ -706,7 +737,12 @@ function Invoke-CrossApi {
     $args += @('-o', $tmpOut, '-w', '%{http_code}')
     if ($BodyJson) {
         $tmpBody = Join-Path $env:TEMP ("cross_body_" + [System.Guid]::NewGuid().ToString('N') + ".json")
-        [System.IO.File]::WriteAllText($tmpBody, (ConvertTo-AsciiSafe $BodyJson), (New-Object System.Text.UTF8Encoding($false)))
+        # Write the JSON verbatim as UTF-8 without BOM. Do NOT run it through
+        # ConvertTo-AsciiSafe: that replaces every non-ASCII char (accents,
+        # ñ, smart quotes) with '?', corrupting message text in transit.
+        # The temp-file + --data-binary transport avoids PS 5.1 inline
+        # quoting corruption; the file bytes are parsed by the server as UTF-8.
+        [System.IO.File]::WriteAllText($tmpBody, $BodyJson, (New-Object System.Text.UTF8Encoding($false)))
         $args += @('-H', 'Content-Type: application/json', '--data-binary', "@$tmpBody")
     }
     $args += $url
@@ -719,4 +755,4 @@ function Invoke-CrossApi {
     return @{ status = [int]$code; body = $body }
 }
 
-Export-ModuleMember -Function Import-CrossConfig, Get-CrossConfig, Get-CrossCurlCommand, Get-CrossPassword, Get-PasswordHash, Get-CrossNetrcFile, Test-CrossHealthRaw, Resolve-CrossEndpoint, Invoke-CrossApi, Get-CrossPortFromCache, Write-CrossPortCache, Get-CrossPortFromLog, Get-CrossPortByScan, Get-CrossPortWellKnown, Write-CrossPortWellKnown, Write-CrossDiag, Get-CrossSessionState, Get-CrossPortFromListeners, ConvertFrom-CrossMessageList, Wait-CrossSessionIdle
+Export-ModuleMember -Function Import-CrossConfig, Get-CrossConfig, Get-CrossCurlCommand, Get-CrossPassword, Get-PasswordHash, Get-CrossNetrcFile, Test-CrossHealthRaw, Resolve-CrossEndpoint, Invoke-CrossApi, Get-CrossPortFromCache, Write-CrossPortCache, Get-CrossPortFromLog, Get-CrossPortByScan, Get-CrossPortWellKnown, Write-CrossPortWellKnown, Write-CrossDiag, Get-CrossSessionState, Get-CrossPortFromListeners, ConvertFrom-CrossMessageList, Wait-CrossSessionIdle, Resolve-CrossSessionRef

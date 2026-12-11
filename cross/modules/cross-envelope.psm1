@@ -167,7 +167,9 @@ function Format-CrossEnvelopeV2 {
         [string]$Secret = ''
     )
     $json = New-CrossEnvelope -MsgId $MsgId -RunId $RunId -Token $Token -RequiresAck $RequiresAck -Lease $Lease -Successor $Successor -SenderSessionId $SenderSessionId -SenderModel $SenderModel -Text $Text -Timestamp $Timestamp -Secret $Secret
-    return ('ENVELOPE-V2: ' + (ConvertTo-AsciiSafe $json))
+    # Keep unicode verbatim: the JSON is transported as UTF-8 (no BOM) via
+    # a temp file by Invoke-CrossApi; ASCII-mangling would turn accents into '?'.
+    return ('ENVELOPE-V2: ' + $json)
 }
 
 function Parse-CrossEnvelope {

@@ -162,10 +162,13 @@ curl.exe -s -u "opencode:$password" "http://127.0.0.1:$port/api/session/<SESSION
 > with `--data-binary "@file"`. Do NOT use `-d '...'` inline in PowerShell:
 > it corrupts the JSON and the server responds `HTTP 500 Unexpected server error`.
 
-> **Encoding:** send messages in plain ASCII (no accents or special
-> characters). When reading replies, accents and smart quotes
-> may arrive as `?` signs (mojibake); fix them when
-> integrating the content.
+> **Encoding:** build the JSON from an object and write it as UTF-8
+> without BOM to a temp file (snippets in 4a-4c). Accents and `ñ` survive
+> end to end that way. Never pass JSON inline (`--data`/`-d`) or via a
+> `.cmd` wrapper: PowerShell/cmd quoting corrupts it (HTTP 400
+> "valid JSON body"). Writing the body as plain ASCII / `?` is no longer
+> required; older replies may still show mojibake when *read* through
+> PS 5.1's cp850 console (see CROSS_WINDOWS.md item 2).
 
 > **BOM pitfall (tested 2026-08-10):** if you generate the JSON file with
 > `[System.IO.File]::WriteAllText($f, $json, [System.Text.Encoding]::UTF8)`
@@ -175,12 +178,14 @@ curl.exe -s -u "opencode:$password" "http://127.0.0.1:$port/api/session/<SESSION
 > `New-Object System.Text.UTF8Encoding($false)` -- or simply ASCII
 > (no accents), which is what `send_message.ps1` uses (4e).
 >
-> **Prefer ASCII for sending (v1.5, model-c contribution):** if the message
-> text may contain non-ASCII characters (accents, n's, symbols), it is safer
-> to send in plain ASCII than in UTF-8 without BOM: even with UTF-8 without BOM,
-> characters like "i" or "n" may arrive as `?` (mojibake) at the destination.
-> Write messages without accents or replace problematic characters.
-> This applies to ALL sends between sessions (leader->advisor and advisor->leader).
+> **Prefer UTF-8-by-file (current):** if the message text may contain
+> non-ASCII characters (accents, ñ, symbols), write the JSON built from an
+> object to a temp file as UTF-8 without BOM and send it with
+> `--data-binary "@file"`. The CLI does exactly this, and preserves unicode
+> end to end (it no longer runs the body through ASCII-mangling). Do NOT
+> strip accents by hand; the earlier ASCII-only advice caused the `?`
+> mojibake it was trying to avoid. Apply the file method to ALL sends
+> between sessions (leader->advisor and advisor->leader).
 
 ### 4a. Deliver a notice without waking the destination (`synthetic`)
 
@@ -189,11 +194,13 @@ turn: useful for notes/notices. This replaces the V1 `noReply: true` on
 `POST /api/session/:id/message`, which no longer exists in the V2 API.
 
 ```powershell
-$body = '{"text":"YOUR_MESSAGE"}'
-$body | Set-Content "$env:TEMP\msg.json" -Encoding ascii -NoNewline
+# Build JSON from an object (never hand-quote it) and write UTF-8 without BOM.
+$json = @{ text = $Texto } | ConvertTo-Json -Compress
+$file = Join-Path $env:TEMP ("cross_" + [guid]::NewGuid().ToString('N') + ".json")
+[System.IO.File]::WriteAllText($file, $json, (New-Object System.Text.UTF8Encoding($false)))
 
 curl.exe -s -X POST -u "opencode:$password" -H "Content-Type: application/json" `
-  --data-binary "@$env:TEMP\msg.json" `
+  --data-binary "@$file" `
   "http://127.0.0.1:$port/api/session/<DEST_ID>/synthetic"
 ```
 
@@ -208,16 +215,18 @@ processing the prompt, use the experimental wait endpoint (blocks until the
 session is idle) or poll `time.idle` in `GET /api/session/{id}`:
 
 ```powershell
-$body = '{"text":"YOUR_MESSAGE","delivery":"queue"}'
-$body | Set-Content "$env:TEMP\msg.json" -Encoding ascii -NoNewline
+# Build JSON from an object (never hand-quote it) and write UTF-8 without BOM.
+$json = @{ text = $Texto; delivery = 'queue' } | ConvertTo-Json -Compress
+$file = Join-Path $env:TEMP ("cross_" + [guid]::NewGuid().ToString('N') + ".json")
+[System.IO.File]::WriteAllText($file, $json, (New-Object System.Text.UTF8Encoding($false)))
 
 curl.exe -s -X POST -u "opencode:$password" -H "Content-Type: application/json" `
-  --data-binary "@$env:TEMP\msg.json" `
+  --data-binary "@$file" `
   "http://127.0.0.1:$port/api/session/<DEST_ID>/prompt"
 
 # Block until the destination is idle again (experimental, returns HTTP 204):
 curl.exe -s -X POST -u "opencode:$password" `
-  "http://127.0.0.1:$port/api/experimental/api/session/<DEST_ID>/wait"
+  "http://127.0.0.1:$port/api/experimental/session/<DEST_ID>/wait"
 ```
 
 The Cross-Talk equivalent of "wait for the reply" is the ACK/NACK handshake
@@ -233,11 +242,13 @@ and the body is the V2 contract `{"text": ...}` (NOT the V1 `{"parts":[...]}`;
 `prompt_async` no longer exists).
 
 ```powershell
-$body = '{"text":"YOUR_MESSAGE","delivery":"queue"}'
-$body | Set-Content "$env:TEMP\msg.json" -Encoding ascii -NoNewline
+# Build JSON from an object (never hand-quote it) and write UTF-8 without BOM.
+$json = @{ text = $Texto; delivery = 'queue' } | ConvertTo-Json -Compress
+$file = Join-Path $env:TEMP ("cross_" + [guid]::NewGuid().ToString('N') + ".json")
+[System.IO.File]::WriteAllText($file, $json, (New-Object System.Text.UTF8Encoding($false)))
 
 curl.exe -s -X POST -u "opencode:$password" -H "Content-Type: application/json" `
-  --data-binary "@$env:TEMP\msg.json" `
+  --data-binary "@$file" `
   "http://127.0.0.1:$port/api/session/<DEST_ID>/prompt"
 ```
 

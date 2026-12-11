@@ -53,3 +53,21 @@ NOT protocol limitations. Section 11 of `CROSS_TALK.md` references them
 13. **`install.ps1` never guesses:** in v2.1.1 it validates the session via the
     API and exits with code 2 (printing the candidates) when the identity is
     ambiguous. Do NOT fall back to `sessions[0]`; pass `-SessionId ses_...`.
+14. **Never inline JSON (`--data $body`, `-d '...'`, `.cmd` wrappers):** PS 5.1
+    native-argument quoting corrupts JSON with quotes/braces before curl sees
+    it; the server answers `400 Expected a valid JSON body`. A `.cmd` wrapper
+    is worse: `|`/`&` in the text become cmd operators. Canonical transport
+    (already inside `Invoke-CrossApi`): build the JSON from an object,
+    `WriteAllText` it to a temp file as UTF-8 **without BOM**, send with
+    `curl --data-binary "@file"`. Agents must call `cross.ps1 send`, not
+    hand-rolled curl. For text with quotes/pipes/accents/newlines use
+    `--text-file PATH` so the text never crosses shell quoting layers.
+15. **BOM via `Set-Content -Encoding UTF8`:** PS 5.1 writes a BOM and the
+    server rejects the body (HTTP 500). Use
+    `[IO.File]::WriteAllText($f, $json, (New-Object System.Text.UTF8Encoding($false)))`.
+    (`Set-Content -Encoding ascii` also corrupts accents into `?`; do not.)
+16. **`@TITLE` addressing:** `--dest`/`--session` accept `ses_...` or quoted
+    `'@TITLE'`, resolved client-side against `GET /api/session` titles
+    (case-insensitive; ambiguous titles error — use the id). Quote the `@`
+    in PowerShell or it is parsed as an operator. The HTTP API itself only
+    ever sees the resolved `ses_...` id.

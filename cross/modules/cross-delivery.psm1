@@ -190,10 +190,13 @@ function New-CrossDelivery {
     }
 
     $envelope = Format-CrossEnvelope -MsgId $MsgId -RunId $RunId -Token $Token -RequiereAck $RequiereAck -Lease $Lease -Sucesor $Sucesor
-    $body = ConvertTo-AsciiSafe $envelope
+    # Do not ASCII-mangle envelope/text: accents and 'ñ' must survive the
+    # trip. The JSON body is written to a temp file as UTF-8 (no BOM) by
+    # Invoke-CrossApi, so unicode is safe end to end.
+    $body = $envelope
     $v2line = Format-CrossEnvelopeV2 -MsgId $MsgId -RunId $RunId -Token $Token -RequiresAck $RequiereAck -Lease $Lease -Successor $Sucesor -Text $Text -Secret $Secret
     $body += "`n" + $v2line
-    if ($Text) { $body += "`n" + (ConvertTo-AsciiSafe $Text) }
+    if ($Text) { $body += "`n" + $Text }
 
     function Test-RetryableStatus([int]$st) {
         return ($st -eq 0 -or $st -eq 408 -or $st -eq 429 -or $st -ge 500)

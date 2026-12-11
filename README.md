@@ -1,6 +1,8 @@
 ﻿# OpenCode Cross-Talk
 
 > **Compatible with V1 and V2** — This repo extends `opencode-crosstalk` locally (Phase 2: `wait-idle`, HMAC `sig`, `fixture-clean`) *without* deprecating upstream V1 (`valledemena/opencode-crosstalk-v2`). The V1 wire format is still documented in the historical sections of `CROSS_TALK.md`; the CLI in this repo (`cross.ps1`) emits V2 only. Release: **v2.2.0** (see `CHANGELOG.md`).
+>
+> **Minimal V2 toolkit?** For a small CLI without outbox/ACK/DLQ machinery, see the companion repo [`opencode-crosstalk-v2`](https://github.com/davidlopezsalvador/opencode-crosstalk-v2). Both repos share the V2 wire contract and transport rules (`POST /api/session/{id}/prompt`, body `{"text":...}`, temp-file `--data-binary` UTF-8-no-BOM; never inline `--data` in PowerShell/cmd — see `CROSS_WINDOWS.md` items 1, 14-16). Historical `prompt_async`/`{"parts":[...]}` references below are V1-only and must not be used against a V2 server.
 
 [![tests](https://github.com/davidlopezsalvador/opencode-crosstalk/actions/workflows/test.yml/badge.svg)](https://github.com/davidlopezsalvador/opencode-crosstalk/actions/workflows/test.yml)
 
@@ -102,7 +104,7 @@ With 3 sessions open (A = you, B = advisor, C = advisor):
 # 1. Verify connectivity
 .\cross.ps1 health                       # ok: true
 
-# 2. Send a task to session B (writes outbox, wakes B via prompt_async)
+# 2. Send a task to session B (writes outbox, admits via V2 /prompt; wakes B)
 .\cross.ps1 send --msg t1 --dest ses_B --token T1 --text "Analyze the poll results and reply"
 # -> outbox.md: [ts] OUTBOX | t1 | dest=ses_B | ESTADO=EN_VUELO
 
@@ -117,7 +119,7 @@ With 3 sessions open (A = you, B = advisor, C = advisor):
 .\cross.ps1 scan                          # expired leases
 ```
 
-That is the whole loop: outbox -> prompt_async -> ACK/NACK -> retry or DLQ. The
+That is the whole loop: outbox -> prompt (admit + schedule) -> ACK/NACK -> retry or DLQ. The
 anti-sleep protocol (`ESTADO:` heartbeats, AVISO-SPOF) keeps long-running
 teams alive — see [CROSS_TALK.md](CROSS_TALK.md) sections 4 and 12.
 
@@ -160,7 +162,7 @@ cross-talk/
 
 1. **Autodetect credentials** — port and password are read from OpenCode logs before every send (they change on restart)
 2. **Write to outbox** — message is recorded in `outbox.md` with state `EN_VUELO`
-3. **Send via HTTP** — `prompt_async` wakes the target agent
+3. **Send via HTTP** — `POST /api/session/{id}/prompt` (`{"text":...,"delivery":...}`) admits and schedules; it wakes an idle target and returns once queued (not when the peer finishes)
 4. **Wait for ACK** — sender polls for acknowledgment (configurable timeout)
 5. **Classify result** — ACK → `CONFIRMADO`, NACK → reason logged, timeout → diagnostic from logs
 6. **Retry or DLQ** — on failure, retry with backoff; after max retries, move to dead letter queue
@@ -194,9 +196,9 @@ graph TB
         P --> R[cross metrics / Prometheus export]
     end
     subgraph "OpenCode Desktop Server"
-        S["HTTP API :PORT"] --> T["/session/:id/message"]
-        S --> U["prompt_async"]
-        S --> V["/global/health"]
+        S["HTTP API :PORT"] --> T["/api/session/:id/message"]
+        S --> U["/api/session/:id/prompt (admit+schedule)"]
+        S --> V["/api/experimental/session/:id/wait"]
     end
     subgraph "Advisor Sessions"
         W[Session B]
