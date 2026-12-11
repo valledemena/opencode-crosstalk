@@ -19,7 +19,12 @@ jobs:
           $totalP = 0; $totalF = 0
           $results = New-Object System.Collections.ArrayList
           Get-ChildItem cross\tests\T-*.ps1 | ForEach-Object {
-            $skip = $_.Name -in @('T-ack.ps1', 'T-nack.ps1', 'T-dlq.ps1', 'T-escalate.ps1', 'T-race.ps1', 'T-ipc.ps1')
+            # T-ack/T-nack/T-dlq/T-escalate/T-ipc used to be skipped here because
+            # fixture-clean.psm1 never actually moved the local config aside
+            # (wrong path: ...\cross\cross\...), so they failed on any clone
+            # with a real identity. Fixed 2026-12 and verified locally; only
+            # T-race (timing-sensitive by design) remains skipped.
+            $skip = $_.Name -in @('T-race.ps1')
             $out = (powershell.exe -NoProfile -ExecutionPolicy Bypass -File $_.FullName 2>&1) -join "`n"
             if ($out -match 'RESULT: (\d+) pass, (\d+) fail') {
               $p = [int]$Matches[1]; $f = [int]$Matches[2]

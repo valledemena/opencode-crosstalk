@@ -5,9 +5,14 @@
 $script:BackupPath = $null
 $script:BackupConfigPath = $null
 function Start-CleanFixture {
-    $repoRoot = Split-Path $PSScriptRoot -Parent
-    $local = Join-Path $repoRoot 'cross\cross.config.local.json'
-    $cfg = Join-Path $repoRoot 'cross\cross.config.json'
+    # $PSScriptRoot is ...\cross\tests, so its parent IS the cross/ dir.
+    # (Bug fixed 2026-12: this used to append another 'cross\' segment,
+    # producing ...\cross\cross\cross.config.local.json, which never
+    # exists, so the local identity was never moved aside and identity
+    # assertions failed on any clone with a real local config.)
+    $crossDir = Split-Path $PSScriptRoot -Parent
+    $local = Join-Path $crossDir 'cross.config.local.json'
+    $cfg = Join-Path $crossDir 'cross.config.json'
     if (Test-Path -LiteralPath $local) {
         $script:BackupPath = $local + '.test-backup'
         Move-Item -LiteralPath $local -Destination $script:BackupPath -Force
@@ -20,9 +25,9 @@ function Start-CleanFixture {
     }
 }
 function Stop-CleanFixture {
-    $repoRoot = Split-Path $PSScriptRoot -Parent
-    $local = Join-Path $repoRoot 'cross\cross.config.local.json'
-    $cfg = Join-Path $repoRoot 'cross\cross.config.json'
+    $crossDir = Split-Path $PSScriptRoot -Parent
+    $local = Join-Path $crossDir 'cross.config.local.json'
+    $cfg = Join-Path $crossDir 'cross.config.json'
     if ($script:BackupPath -and (Test-Path -LiteralPath $script:BackupPath)) {
         if (Test-Path -LiteralPath $local) { Remove-Item -LiteralPath $local -Force }
         Move-Item -LiteralPath $script:BackupPath -Destination $local -Force
@@ -35,5 +40,5 @@ function Stop-CleanFixture {
     }
 }
 function Get-LocalConfigPath {
-    return Join-Path (Split-Path $PSScriptRoot -Parent) 'cross\cross.config.local.json'
+    return Join-Path (Split-Path $PSScriptRoot -Parent) 'cross.config.local.json'
 }
