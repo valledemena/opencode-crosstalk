@@ -155,10 +155,15 @@ $oldCwd = Get-Location
 try {
     Set-Location $env:TEMP   # deliberately different from the config directory
     $cfgRel = Import-CrossConfig -ConfigPath $relCfgPath
-    $expectedWb = Join-Path $relDir 'wb'
+    # Normalize BOTH sides with GetFullPath: on GitHub runners $env:TEMP may
+    # be an 8.3 short path (RUNNER~1) while GetFullPath in Import-CrossConfig
+    # expands it to the long form (runneradmin) -- a raw string -eq then
+    # fails even though both paths denote the same directory (CI-only fail).
+    $expectedWb = [System.IO.Path]::GetFullPath((Join-Path $relDir 'wb'))
+    $expectedLog = [System.IO.Path]::GetFullPath((Join-Path $relDir 'logs\x.log'))
     Assert-True ([System.IO.Path]::IsPathRooted([string]$cfgRel.whiteboard_dir)) 'whiteboard_dir made absolute' $cfgRel.whiteboard_dir
-    Assert-True ([string]$cfgRel.whiteboard_dir -eq $expectedWb) 'whiteboard_dir resolved against config dir' $cfgRel.whiteboard_dir
-    Assert-True ([string]$cfgRel.log_path -eq (Join-Path $relDir 'logs\x.log')) 'log_path resolved against config dir' $cfgRel.log_path
+    Assert-True ([System.IO.Path]::GetFullPath([string]$cfgRel.whiteboard_dir) -eq $expectedWb) 'whiteboard_dir resolved against config dir' "actual=$($cfgRel.whiteboard_dir) expected=$expectedWb"
+    Assert-True ([System.IO.Path]::GetFullPath([string]$cfgRel.log_path) -eq $expectedLog) 'log_path resolved against config dir' "actual=$($cfgRel.log_path) expected=$expectedLog"
 } finally {
     Set-Location $oldCwd
     Remove-Item -LiteralPath $relDir -Recurse -Force -ErrorAction SilentlyContinue
